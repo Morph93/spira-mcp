@@ -613,7 +613,8 @@ class SpiraClient:
     #  Tasks — THE KEY FIX
     # ──────────────────────────────────────────────
 
-    def get_tasks(self, product_id, release_id=None, status_id=None, owner_id=None, limit=None):
+    def get_tasks(self, product_id, release_id=None, status_id=None, owner_id=None,
+                  requirement_id=None, limit=None):
         """Get tasks filtered by their OWN release, not their parent requirement's release.
 
         Strategy:
@@ -626,6 +627,7 @@ class SpiraClient:
             ReleaseId=release_id,
             TaskStatusId=status_id,
             OwnerId=owner_id,
+            RequirementId=requirement_id,
         )
 
         def _apply(tasks):
@@ -635,15 +637,18 @@ class SpiraClient:
                 tasks = [t for t in tasks if t.get("TaskStatusId") == status_id]
             if owner_id is not None:
                 tasks = [t for t in tasks if t.get("OwnerId") == owner_id]
+            if requirement_id is not None:
+                tasks = [t for t in tasks if t.get("RequirementId") == requirement_id]
             return tasks if limit is None else tasks[:limit]
 
         # Strategy 1: Try server-side search (undocumented but may work)
         if filters:
             try:
+                # No max_rows here: if the endpoint ignores a filter, the first N
+                # unfiltered rows could filter down to nothing. _apply cuts to limit.
                 results = self._paginate_post(
                     f"projects/{product_id}/tasks/search",
                     body=filters,
-                    max_rows=limit,
                 )
                 # Re-apply the filters client-side: if the undocumented endpoint
                 # ignores unknown filter properties it returns everything, and

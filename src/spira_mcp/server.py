@@ -524,6 +524,7 @@ def list_tasks(
     release_id: int | None = None,
     status_id: int | None = None,
     owner_id: int | None = None,
+    requirement_id: int | None = None,
     limit: int | None = None,
 ) -> str:
     """List tasks for a product with optional filters.
@@ -535,12 +536,15 @@ def list_tasks(
 
     Filters (all optional):
     - release_id: Filter by the task's own release/sprint assignment
-    - status_id: Filter by status (1=Not Started, 2=In Progress, 3=Completed, 4=Blocked, 5=Deferred)
+    - status_id: Filter by status (1=Not Started, 2=In Progress, 3=Completed, 4=Blocked, 5=Deferred,
+      6=Rejected, 7=Duplicate, 8=Under Review, 9=Obsolete; template 33, used by every product)
     - owner_id: Filter by owner user ID
+    - requirement_id: Only the tasks linked to this requirement (RQ:<id>), in any release
     - limit: Return at most N tasks (default: all — large products can return thousands)
 
     Note: status IDs are template-specific — the legend above is the Spira default
-    and may not match this instance (see update_task note).
+    and may not match this instance (see update_task note). The status names in the
+    output come from Spira itself.
     """
     client = _get_client()
     tasks = client.get_tasks(
@@ -548,6 +552,7 @@ def list_tasks(
         release_id=release_id,
         status_id=status_id,
         owner_id=owner_id,
+        requirement_id=requirement_id,
         limit=limit,
     )
     out = formatters.format_tasks(tasks)

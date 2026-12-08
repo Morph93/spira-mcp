@@ -159,7 +159,7 @@ By default all 66 tools are exposed. To limit which tools are available, set the
 - `update_requirement` — Update status, importance, owner, release
 
 ### Tasks
-- `list_tasks` — **Filters by task's OWN release** (key fix over mcp-server-spira)
+- `list_tasks` — **Filters by task's OWN release** (key fix over mcp-server-spira); `requirement_id` lists the tasks of one requirement in any release
 - `get_task` — Get single task with full details
 - `count_tasks` — Server-side count with filters (fast, no data transfer)
 - `create_task` — Create task with status, priority, owner, release, requirement link
@@ -260,7 +260,7 @@ requirement, test_case, incident, release, test_run, task, test_step, test_set, 
 The Spira REST API v7 has no `POST /tasks/search` endpoint (unlike requirements, incidents, and test cases). This server uses a two-strategy approach:
 
 1. **Try server-side search** — Attempts `POST /tasks/search` with `RemoteFilter[]` (undocumented endpoint that existed in v5, may work on v7)
-2. **Fallback to client-side** — Fetches all tasks via `GET /tasks/new` with proper pagination, then filters by the task's own `ReleaseId`, `TaskStatusId`, and `OwnerId` fields
+2. **Fallback to client-side** — Fetches all tasks via `GET /tasks/new` with proper pagination, then filters by the task's own `ReleaseId`, `TaskStatusId`, `OwnerId` and `RequirementId` fields
 
 This means tasks are found even when:
 - The task has no parent requirement

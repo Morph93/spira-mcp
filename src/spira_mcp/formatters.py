@@ -225,10 +225,10 @@ def format_requirement(r, children=None, steps=None, custom_meta=None):
 #  Tasks
 # ──────────────────────────────────────────────
 
-TASK_STATUSES = {
-    1: "Not Started", 2: "In Progress", 3: "Completed", 4: "Blocked",
-    5: "Deferred", 6: "Rejected", 7: "Under Review", 8: "Obsolete",
-}
+def _task_status(t):
+    """The status name Spira sends. Task statuses are template-specific: on our
+    instance id 8 is "Under Review", which a fixed table printed as "Obsolete"."""
+    return t.get("TaskStatusName") or f"Status #{t.get('TaskStatusId')}"
 
 
 def format_tasks(tasks):
@@ -236,10 +236,11 @@ def format_tasks(tasks):
         return "No tasks found."
     lines = [f"# Tasks ({len(tasks)} total)\n"]
     for t in tasks:
-        status = TASK_STATUSES.get(t.get("TaskStatusId"), f"Status #{t.get('TaskStatusId')}")
+        status = _task_status(t)
         lines.append(
             f"## [TK:{t.get('TaskId')}] — {t.get('Name')}\n"
-            f"**Status:** {status} | **Priority:** {_v(t, 'TaskPriorityName', '?')}\n"
+            f"**Status:** {status} | **Type:** {_v(t, 'TaskTypeName', '?')} | "
+            f"**Priority:** {_v(t, 'TaskPriorityName', '?')}\n"
             f"**Owner:** {_v(t, 'OwnerName', 'Unassigned')}\n"
             f"**Release:** {_task_release(t)}\n"
             f"**Requirement:** {_task_requirement(t)}\n"
@@ -272,10 +273,11 @@ def _task_requirement(t):
 def format_task(t, custom_meta=None):
     if not t:
         return "Task not found."
-    status = TASK_STATUSES.get(t.get("TaskStatusId"), f"Status #{t.get('TaskStatusId')}")
+    status = _task_status(t)
     return (
         f"# Task [TK:{t.get('TaskId')}] — {t.get('Name')}\n\n"
         f"**Status:** {status}\n"
+        f"**Type:** {_v(t, 'TaskTypeName', '?')}\n"
         f"**Priority:** {_v(t, 'TaskPriorityName', '?')}\n"
         f"**Owner:** {_v(t, 'OwnerName', 'Unassigned')}\n"
         f"**Release:** {_task_release(t)}\n"
