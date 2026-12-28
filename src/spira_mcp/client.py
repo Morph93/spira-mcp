@@ -1,5 +1,6 @@
 """Spira REST API v7 client with proper pagination and filtering."""
 
+import base64
 import time
 import requests
 
@@ -1032,6 +1033,13 @@ class SpiraClient:
         """Attach an existing document to an artifact."""
         return self._post(
             f"projects/{product_id}/artifact-types/{artifact_type_id}/artifacts/{artifact_id}/documents/{document_id}")
+
+    def get_document(self, product_id, document_id):
+        return self._get(f"projects/{product_id}/documents/{document_id}")
+
+    def get_document_content(self, product_id, document_id):
+        """The bytes of a file document. The endpoint returns them as a base64 JSON string."""
+        return base64.b64decode(self._get(f"projects/{product_id}/documents/{document_id}/open") or "")
 
     def get_artifact_documents(self, product_id, artifact_type_id, artifact_id):
         """List documents attached to an artifact."""

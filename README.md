@@ -1,6 +1,6 @@
 # spira-mcp
 
-MCP server for [Inflectra Spira](https://www.inflectra.com/SpiraPlan/) (SpiraPlan / SpiraTest / SpiraTeam) with proper task filtering, pagination, and full CRUD support — 66 tools.
+MCP server for [Inflectra Spira](https://www.inflectra.com/SpiraPlan/) (SpiraPlan / SpiraTest / SpiraTeam) with proper task filtering, pagination, and full CRUD support — 67 tools.
 
 ## Why this exists
 
@@ -22,6 +22,8 @@ The official `mcp-server-spira` package has critical limitations:
 | Test case folders | Not supported | **`list_test_folders`** — browse hierarchy, move TCs between folders |
 | Test step IDs in output | Steps shown as ordinals only (Step 1, 2, 3) | **`TestStepId`** shown per step — enables precise updates |
 | Release listing | No sorting, `active_only` hardcoded to true | **Sorted by date** (most recent first), all types mixed, configurable `active_only` and `limit` |
+| Results of any length | Cut by the client: a long requirement arrives as a short preview | **In parts, never cut** — every read tool takes `part`; the last line says COMPLETE or which part to read next |
+| Images and attachments | Not readable | **`get_document`** saves the file locally, to open and look at |
 | Retry logic | None | **3 retries** with backoff on 5xx and rate limits |
 | `release_id=None` bug | Passes literal `"None"` in URL | **Fixed** — omits parameter when not provided |
 | Task fetch endpoint | Uses `/tasks/new` with `creation_date=1900-01-01` | **Proper date**, with server-side search fallback |
@@ -72,16 +74,16 @@ Any MCP-compatible client can launch the server with `python3 -m spira_mcp`. Exa
 
 ### Tool Filtering (optional)
 
-By default all 66 tools are exposed. To limit which tools are available, set the `SPIRA_MCP_TOOLS` environment variable to a **preset name** or a **comma-separated list of tool names**.
+By default all 67 tools are exposed. To limit which tools are available, set the `SPIRA_MCP_TOOLS` environment variable to a **preset name** or a **comma-separated list of tool names**.
 
 **Presets:**
 
 | Preset | Tools | Description |
 |--------|:-----:|-------------|
-| `full` | 66 | All tools (default) |
-| `qa` | 53 | QA-focused: test cases, test runs, incidents, coverage, comments, documents, associations |
-| `dev` | 26 | Dev-focused: tasks, requirements, incidents, comments, risks, associations |
-| `read_only` | 41 | All list/get tools, no create/update/delete |
+| `full` | 67 | All tools (default) |
+| `qa` | 54 | QA-focused: test cases, test runs, incidents, coverage, comments, documents, associations |
+| `dev` | 28 | Dev-focused: tasks, requirements, incidents, comments, risks, associations |
+| `read_only` | 42 | All list/get tools, no create/update/delete |
 | `minimal` | 12 | Just list/get for core artifacts (products, releases, requirements, tasks, incidents, test cases) |
 
 **Using a preset:**
@@ -113,7 +115,7 @@ By default all 66 tools are exposed. To limit which tools are available, set the
 }
 ```
 
-## Available Tools (66)
+## Available Tools (67)
 
 ### Products
 - `list_products` — List all accessible products
@@ -214,6 +216,7 @@ Spira's first-class coverage relationship — the one that drives the requiremen
 - `attach_document` — Attach existing document to artifact's Attachments tab
 - `attach_image_to_field` — Upload and embed image inline in a rich-text field (the only way to make images visible in Spira UI)
 - `list_documents` — List documents attached to an artifact
+- `get_document` — Save an attachment, or an image of a rich-text field, to a local file
 
 ### Associations (Generic Linking)
 

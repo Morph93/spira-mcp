@@ -7,20 +7,66 @@ Fixes over mcp-server-spira:
 - Single-item retrieval for all artifact types
 - Retry logic with backoff
 - Clean markdown formatting
+- Results of any length: read tools deliver them in parts (paging.py)
 """
 
+import functools
+import inspect
+import json
 import os
+import re
 import sys
+import tempfile
+from collections import OrderedDict
 
 from mcp.server.fastmcp import FastMCP
 
 from spira_mcp.client import SpiraClient, SpiraApiError
-from spira_mcp import formatters
+from spira_mcp import formatters, paging
 
 mcp = FastMCP(
     "spira-mcp",
     instructions="MCP server for Inflectra Spira with proper task filtering and pagination",
 )
+
+
+_READ_CACHE = OrderedDict()  # the last results that have more than one part
+_READ_CACHE_ENTRIES = 20
+
+
+def read_tool():
+    """Register a get_*/list_*/count_* tool whose result is never cut, whatever its length.
+
+    Adds a `part` argument to the tool (see paging.py). part=1 reads from Spira; the next
+    parts come from the same read, so a change in Spira cannot fall between two parts. The
+    module keeps the plain function: Python callers get the whole text.
+    """
+    def register(fn):
+        @functools.wraps(fn)
+        def paged(*args, part: int = 1, **kwargs):
+            key = json.dumps([fn.__name__, args, kwargs], sort_keys=True, default=str)
+            text = _READ_CACHE.get(key) if part != 1 else None
+            if text is None:
+                text = fn(*args, **kwargs)
+                _READ_CACHE.pop(key, None)
+                if len(text) > paging.PART_SIZE // 2:
+                    _READ_CACHE[key] = text
+                    while len(_READ_CACHE) > _READ_CACHE_ENTRIES:
+                        _READ_CACHE.popitem(last=False)
+            return paging.render(text, part, tool=fn.__name__)
+
+        signature = inspect.signature(fn)
+        part_param = inspect.Parameter("part", inspect.Parameter.KEYWORD_ONLY, default=1, annotation=int)
+        paged.__signature__ = signature.replace(parameters=[*signature.parameters.values(), part_param])
+        paged.__annotations__ = {**fn.__annotations__, "part": int}
+        paged.__doc__ = inspect.cleandoc(fn.__doc__ or "") + (
+            "\n\n- part: a long result comes in parts. The last line says COMPLETE, or NOT COMPLETE and the "
+            "next part to read; read them all.")
+        # Without this the client gets every result twice, as text and as {"result": text}
+        plain = {"structured_output": False} if "structured_output" in inspect.signature(mcp.tool).parameters else {}
+        mcp.tool(**plain)(paged)
+        return fn
+    return register
 
 
 _CLIENT_CACHE = {}
@@ -87,7 +133,7 @@ def _resolved_custom_values(client, product_id, artifact_type_name, custom_prope
 #  Products
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def list_products() -> str:
     """List all Spira products/projects accessible to the current user."""
     client = _get_client()
@@ -95,7 +141,7 @@ def list_products() -> str:
     return formatters.format_products(products)
 
 
-@mcp.tool()
+@read_tool()
 def get_product(product_id: int) -> str:
     """Get details of a specific Spira product by ID."""
     client = _get_client()
@@ -107,7 +153,7 @@ def get_product(product_id: int) -> str:
 #  Programs
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def list_programs() -> str:
     """List all programs (groups of products) in the Spira instance."""
     client = _get_client()
@@ -115,7 +161,7 @@ def list_programs() -> str:
     return formatters.format_programs(programs)
 
 
-@mcp.tool()
+@read_tool()
 def list_program_products(program_id: int) -> str:
     """List all products belonging to a specific program."""
     client = _get_client()
@@ -123,7 +169,7 @@ def list_program_products(program_id: int) -> str:
     return formatters.format_products(products)
 
 
-@mcp.tool()
+@read_tool()
 def list_milestones(program_id: int) -> str:
     """List milestones for a program."""
     client = _get_client()
@@ -131,7 +177,7 @@ def list_milestones(program_id: int) -> str:
     return formatters.format_milestones(milestones)
 
 
-@mcp.tool()
+@read_tool()
 def list_capabilities(program_id: int) -> str:
     """List capabilities for a program."""
     client = _get_client()
@@ -143,7 +189,7 @@ def list_capabilities(program_id: int) -> str:
 #  Templates
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def list_templates() -> str:
     """List all product templates in the Spira instance."""
     client = _get_client()
@@ -151,7 +197,7 @@ def list_templates() -> str:
     return formatters.format_templates(templates)
 
 
-@mcp.tool()
+@read_tool()
 def get_template(template_id: int) -> str:
     """Get details of a specific product template."""
     client = _get_client()
@@ -159,7 +205,7 @@ def get_template(template_id: int) -> str:
     return formatters.format_template(template)
 
 
-@mcp.tool()
+@read_tool()
 def list_artifact_types(template_id: int) -> str:
     """List artifact types AND template-specific statuses/priorities/importances/severities.
 
@@ -172,7 +218,7 @@ def list_artifact_types(template_id: int) -> str:
     return formatters.format_artifact_types(types)
 
 
-@mcp.tool()
+@read_tool()
 def list_custom_properties(
     artifact_type_name: str,
     template_id: int | None = None,
@@ -207,7 +253,7 @@ def list_custom_properties(
 #  Users & Components
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def list_users(product_id: int) -> str:
     """List the active users of a product with their user IDs, roles, and emails.
 
@@ -219,7 +265,7 @@ def list_users(product_id: int) -> str:
     return formatters.format_users(users)
 
 
-@mcp.tool()
+@read_tool()
 def list_components(product_id: int, active_only: bool = True) -> str:
     """List the components of a product (ComponentId + name).
 
@@ -234,7 +280,7 @@ def list_components(product_id: int, active_only: bool = True) -> str:
 #  Comments
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def list_comments(product_id: int, artifact_type: str, artifact_id: int) -> str:
     """List the comments on an incident, task, or requirement.
 
@@ -265,7 +311,7 @@ def add_comment(product_id: int, artifact_type: str, artifact_id: int, text: str
 #  My Work
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def get_my_tasks() -> str:
     """Get all tasks assigned to the current user, across all products."""
     client = _get_client()
@@ -273,7 +319,7 @@ def get_my_tasks() -> str:
     return formatters.format_my_tasks(tasks)
 
 
-@mcp.tool()
+@read_tool()
 def get_my_incidents() -> str:
     """Get all incidents assigned to the current user, across all products."""
     client = _get_client()
@@ -281,7 +327,7 @@ def get_my_incidents() -> str:
     return formatters.format_my_incidents(incidents)
 
 
-@mcp.tool()
+@read_tool()
 def get_my_requirements() -> str:
     """Get all requirements assigned to the current user, across all products."""
     client = _get_client()
@@ -289,7 +335,7 @@ def get_my_requirements() -> str:
     return formatters.format_my_requirements(requirements)
 
 
-@mcp.tool()
+@read_tool()
 def get_my_test_cases() -> str:
     """Get all test cases assigned to the current user, across all products."""
     client = _get_client()
@@ -297,7 +343,7 @@ def get_my_test_cases() -> str:
     return formatters.format_my_test_cases(test_cases)
 
 
-@mcp.tool()
+@read_tool()
 def get_my_test_sets() -> str:
     """Get all test sets assigned to the current user, across all products."""
     client = _get_client()
@@ -309,7 +355,7 @@ def get_my_test_sets() -> str:
 #  Releases / Sprints
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def list_releases(
     product_id: int,
     active_only: bool = False,
@@ -332,7 +378,7 @@ def list_releases(
     return formatters.format_releases(releases)
 
 
-@mcp.tool()
+@read_tool()
 def get_release(product_id: int, release_id: int) -> str:
     """Get details of a specific release/sprint."""
     client = _get_client()
@@ -365,7 +411,7 @@ def remove_test_case_from_release(product_id: int, release_id: int, test_case_id
 #  Requirements
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def list_requirements(
     product_id: int,
     release_id: int | None = None,
@@ -406,7 +452,7 @@ def list_requirements(
     return out
 
 
-@mcp.tool()
+@read_tool()
 def get_requirement(product_id: int, requirement_id: int) -> str:
     """Get a single requirement with its details, steps, and child requirements."""
     client = _get_client()
@@ -518,7 +564,7 @@ def update_requirement(
 #  Tasks — THE KEY FIX
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def list_tasks(
     product_id: int,
     release_id: int | None = None,
@@ -561,7 +607,7 @@ def list_tasks(
     return out
 
 
-@mcp.tool()
+@read_tool()
 def get_task(product_id: int, task_id: int) -> str:
     """Get a single task by ID with full details."""
     client = _get_client()
@@ -570,7 +616,7 @@ def get_task(product_id: int, task_id: int) -> str:
     return formatters.format_task(task, custom_meta=custom_meta)
 
 
-@mcp.tool()
+@read_tool()
 def count_tasks(product_id: int, release_id: int | None = None, status_id: int | None = None) -> str:
     """Get a count of tasks matching filters. Uses server-side filtering (fast, no data transfer).
 
@@ -699,7 +745,7 @@ def update_task(
 #  Incidents
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def list_incidents(
     product_id: int,
     release_id: int | None = None,
@@ -743,7 +789,7 @@ def list_incidents(
     return out
 
 
-@mcp.tool()
+@read_tool()
 def get_incident(product_id: int, incident_id: int) -> str:
     """Get a single incident by ID with full details."""
     client = _get_client()
@@ -857,7 +903,7 @@ def update_incident(
 #  Test Cases
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def list_test_cases(
     product_id: int,
     release_id: int | None = None,
@@ -887,7 +933,7 @@ def list_test_cases(
     return out
 
 
-@mcp.tool()
+@read_tool()
 def get_test_case(product_id: int, test_case_id: int) -> str:
     """Get a single test case by ID with its test steps."""
     client = _get_client()
@@ -897,7 +943,7 @@ def get_test_case(product_id: int, test_case_id: int) -> str:
     return formatters.format_test_case(tc, steps=steps, custom_meta=custom_meta)
 
 
-@mcp.tool()
+@read_tool()
 def list_test_coverage(product_id: int, requirement_id: int) -> str:
     """List the test cases covering a requirement (Spira's Test Coverage relationship).
 
@@ -914,7 +960,7 @@ def list_test_coverage(product_id: int, requirement_id: int) -> str:
     return formatters.format_test_coverage_for_requirement(requirement_id, test_cases)
 
 
-@mcp.tool()
+@read_tool()
 def list_covered_requirements(product_id: int, test_case_id: int) -> str:
     """List the requirements a test case covers (reverse of list_test_coverage).
 
@@ -1131,7 +1177,7 @@ def delete_test_step(product_id: int, test_case_id: int, test_step_id: int) -> s
 #  Test Runs
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def list_test_runs(product_id: int, limit: int | None = None) -> str:
     """List recent test runs for a product, sorted by most recent first.
 
@@ -1146,7 +1192,7 @@ def list_test_runs(product_id: int, limit: int | None = None) -> str:
     return out
 
 
-@mcp.tool()
+@read_tool()
 def get_test_run(product_id: int, test_run_id: int) -> str:
     """Get a single test run with its per-step results.
 
@@ -1410,7 +1456,7 @@ def attach_document(
     return f"Document DC:{document_id} attached to {artifact_type} #{artifact_id}"
 
 
-@mcp.tool()
+@read_tool()
 def list_documents(
     product_id: int,
     artifact_type: str,
@@ -1428,6 +1474,35 @@ def list_documents(
     client = _get_client()
     docs = client.get_artifact_documents(product_id, type_id, artifact_id)
     return formatters.format_documents(docs)
+
+
+@read_tool()
+def get_document(product_id: int, document_id: int, folder: str | None = None) -> str:
+    """Save a document or image from Spira to a local file, to open and look at.
+
+    Use it for the attachments list_documents returns and for every image in a rich-text
+    field: <img src="/12/Attachment/345.aspx"> is document 345 of product 12.
+
+    - document_id: the DC number, or the number in the image's src
+    - folder: where to save it (default: a spira-mcp folder in the system's temp directory)
+    """
+    client = _get_client()
+    doc = client.get_document(product_id, document_id)
+    if not doc:
+        return f"Document DC:{document_id} not found."
+    details = formatters.format_document(doc)
+    if doc.get("AttachmentTypeId") == 2:
+        return f"{details}**Link:** {doc.get('FilenameOrUrl')} (a web address, there is no file to save)\n"
+
+    # The name comes from Spira: keep the file name only, never a path
+    name = re.sub(r"[^\w.\- ]", "_", os.path.basename((doc.get("FilenameOrUrl") or "").replace("\\", "/"))).strip(". ")
+    target = os.path.abspath(os.path.expanduser(folder or os.path.join(tempfile.gettempdir(), "spira-mcp")))
+    os.makedirs(target, exist_ok=True)
+    path = os.path.join(target, f"{product_id}-{document_id}-{name or 'document'}")
+    content = client.get_document_content(product_id, document_id)
+    with open(path, "wb") as f:
+        f.write(content)
+    return f"{details}**Saved to:** {path} ({len(content)} bytes)\n"
 
 
 @mcp.tool()
@@ -1542,7 +1617,7 @@ def attach_image_to_field(
 #  Test Case Folders
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def list_test_folders(product_id: int) -> str:
     """List all test case folders for a product, showing hierarchy and test case counts.
 
@@ -1614,7 +1689,7 @@ def create_association(
     )
 
 
-@mcp.tool()
+@read_tool()
 def list_associations(
     product_id: int,
     artifact_type: str,
@@ -1651,7 +1726,7 @@ def delete_association(product_id: int, artifact_link_id: int) -> str:
 #  Risks
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def list_risks(product_id: int, release_id: int | None = None) -> str:
     """List risks for a product, optionally filtered by release.
 
@@ -1666,7 +1741,7 @@ def list_risks(product_id: int, release_id: int | None = None) -> str:
 #  Test Sets
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def list_test_sets(product_id: int) -> str:
     """List all test sets for a product."""
     client = _get_client()
@@ -1674,7 +1749,7 @@ def list_test_sets(product_id: int) -> str:
     return formatters.format_test_sets(test_sets)
 
 
-@mcp.tool()
+@read_tool()
 def get_test_set(product_id: int, test_set_id: int) -> str:
     """Get a single test set with its status and per-status execution counts."""
     client = _get_client()
@@ -1682,7 +1757,7 @@ def get_test_set(product_id: int, test_set_id: int) -> str:
     return formatters.format_test_set(ts)
 
 
-@mcp.tool()
+@read_tool()
 def list_test_set_test_cases(product_id: int, test_set_id: int) -> str:
     """List the test cases that belong to a test set (full details per test case)."""
     client = _get_client()
@@ -1694,7 +1769,7 @@ def list_test_set_test_cases(product_id: int, test_set_id: int) -> str:
 #  Automation Hosts
 # ──────────────────────────────────────────────
 
-@mcp.tool()
+@read_tool()
 def list_automation_hosts(product_id: int) -> str:
     """List automation hosts configured for a product."""
     client = _get_client()
@@ -1761,7 +1836,7 @@ TOOL_PRESETS = {
         "list_test_runs", "get_test_run",
         "list_risks", "list_test_sets", "get_test_set", "list_test_set_test_cases",
         "list_automation_hosts",
-        "list_documents", "list_associations",
+        "list_documents", "get_document", "list_associations",
     ],
     "dev": [
         "list_products", "get_product",
@@ -1772,6 +1847,7 @@ TOOL_PRESETS = {
         "list_tasks", "get_task", "count_tasks", "update_task",
         "list_incidents", "get_incident", "create_incident", "update_incident",
         "list_risks",
+        "list_documents", "get_document",
         "list_associations", "create_association",
         "list_artifact_types", "list_custom_properties",
     ],
@@ -1789,7 +1865,7 @@ TOOL_PRESETS = {
         "create_test_step", "update_test_step", "delete_test_step",
         "list_test_runs", "get_test_run", "create_test_run", "save_test_run_results", "record_test_run",
         "list_test_sets", "get_test_set", "list_test_set_test_cases",
-        "upload_document", "attach_document", "attach_image_to_field", "list_documents",
+        "upload_document", "attach_document", "attach_image_to_field", "list_documents", "get_document",
         "create_association", "list_associations", "delete_association",
         "list_artifact_types", "list_custom_properties",
     ],

@@ -189,8 +189,10 @@ def format_requirements(requirements):
             f"**Owner:** {r.get('OwnerName', 'Unassigned')}\n"
         )
         if r.get("Description"):
-            desc = _strip_html(r["Description"], 500)
-            lines.append(f"**Description:** {desc}\n")
+            desc = _strip_html(r["Description"])
+            more = (f" … [EXCERPT: 500 of {len(desc)} characters, custom fields not shown; "
+                    f"get_requirement returns all of it]") if len(desc) > 500 else ""
+            lines.append(f"**Description:** {desc[:500]}{more}\n")
     return "\n".join(lines)
 
 
@@ -483,7 +485,7 @@ def format_document(d):
     return (
         f"# Document [DC:{d.get('AttachmentId', '?')}] — {d.get('FilenameOrUrl', '?')}\n\n"
         f"**Description:** {d.get('Description', '')}\n"
-        f"**Size:** {d.get('Size', '?')} bytes\n"
+        f"**Size:** {d.get('Size', '?')} KB\n"
         f"**Author:** {d.get('AuthorName', '?')}\n"
         f"**Uploaded:** {(d.get('UploadDate') or '')[:19]}\n"
         f"**Version:** {d.get('CurrentVersion', '')}\n"
@@ -497,7 +499,7 @@ def format_documents(docs):
     for d in docs:
         lines.append(
             f"- **DC:{d.get('AttachmentId', '?')}** — {d.get('FilenameOrUrl', '?')} "
-            f"({d.get('Size', '?')} bytes, {(d.get('UploadDate') or '')[:10]})\n"
+            f"({d.get('Size', '?')} KB, {(d.get('UploadDate') or '')[:10]})\n"
         )
     return "\n".join(lines)
 
@@ -696,7 +698,7 @@ def format_comments(label, comments):
         author = cm.get("UserName") or f"UserId {cm.get('UserId', '?')}"
         lines.append(
             f"- **{author}** ({(cm.get('CreationDate') or '')[:16]}): "
-            f"{_strip_html(cm.get('Text'))}\n"
+            f"{cm.get('Text') or ''}\n"
         )
     return "\n".join(lines)
 
